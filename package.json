@@ -8,7 +8,9 @@
     "build:worker": "tsc -p tsconfig.json",
     "typecheck:bash": "tsc -p tsconfig.bash.json",
     "build:bash": "esbuild src/bash-worker.ts --bundle --format=esm --platform=browser --external:node:zlib --outfile=dist/bash-worker.js",
-    "build": "npm run build:worker && npm run typecheck:bash && npm run build:bash",
+    "typecheck:mcp": "tsc -p tsconfig.mcp.json",
+    "build:mcp": "esbuild src/mcp-server-worker.ts --bundle --format=esm --platform=browser --outfile=dist/mcp-server-worker.js && esbuild src/mcp-client-worker.ts --bundle --format=esm --platform=browser --outfile=dist/mcp-client-worker.js && esbuild src/agent-worker.ts --bundle --format=esm --platform=browser --outfile=dist/agent-worker.js",
+    "build": "npm run build:worker && npm run typecheck:bash && npm run build:bash && npm run typecheck:mcp && npm run build:mcp",
     "start": "npm run build && workerd serve -I node_modules config.capnp",
     "demo": "npm run build && bash demo.sh"
   },
@@ -19,6 +21,9 @@
     "workerd": "^1.20260808.1"
   },
   "dependencies": {
-    "just-bash": "^3.2.0"
+    "@cfworker/json-schema": "^4.1.1",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "just-bash": "^3.2.0",
+    "zod": "^4.4.3"
   }
 }

@@ -14,6 +14,9 @@ const config :Workerd.Config = (
     (name = "isolate-c", worker = .isolateC),
     (name = "isolate-ts", worker = .isolateTs),
     (name = "isolate-bash", worker = .isolateBash),
+    (name = "isolate-mcp-server", worker = .isolateMcpServer),
+    (name = "isolate-mcp-client", worker = .isolateMcpClient),
+    (name = "isolate-agent", worker = .isolateAgent),
   ],
 
   sockets = [
@@ -22,6 +25,9 @@ const config :Workerd.Config = (
     ( name = "httpC", address = "*:8789", http = (), service = "isolate-c" ),
     ( name = "httpTs", address = "*:8790", http = (), service = "isolate-ts" ),
     ( name = "httpBash", address = "*:8791", http = (), service = "isolate-bash" ),
+    ( name = "httpMcpServer", address = "*:8792", http = (), service = "isolate-mcp-server" ),
+    ( name = "httpMcpClient", address = "*:8793", http = (), service = "isolate-mcp-client" ),
+    ( name = "httpAgent", address = "*:8794", http = (), service = "isolate-agent" ),
   ]
 );
 
@@ -78,4 +84,42 @@ const isolateBash :Workerd.Worker = (
   modules = [ ( name = "worker.js", esModule = embed "dist/bash-worker.js" ) ],
   compatibilityDate = "2025-01-01",
   compatibilityFlags = ["nodejs_compat"],
+);
+
+# Two more isolates: a real MCP server and a real MCP client, using the
+# official @modelcontextprotocol/sdk, talking to EACH OTHER as separate
+# isolates. isolate-mcp-client reaches isolate-mcp-server through a workerd
+# *service binding* (the `service` binding below) rather than a real network
+# socket -- no loopback fetch, no SSRF allowlisting needed for the
+# isolate-to-isolate call itself. See docs/mcp-in-an-isolate.md.
+const isolateMcpServer :Workerd.Worker = (
+  modules = [ ( name = "worker.js", esModule = embed "dist/mcp-server-worker.js" ) ],
+  compatibilityDate = "2025-01-01",
+);
+
+const isolateMcpClient :Workerd.Worker = (
+  modules = [ ( name = "worker.js", esModule = embed "dist/mcp-client-worker.js" ) ],
+  compatibilityDate = "2025-01-01",
+  bindings = [
+    ( name = "MCP_SERVER", service = "isolate-mcp-server" ),
+  ],
+);
+
+# An agentic tool-calling loop: an LLM (Anthropic, via its OpenAI-compatible
+# chat/completions endpoint, plain fetch()) driving the isolate-mcp-server
+# tools over the same service-binding pattern as isolate-mcp-client. The API
+# key is read from a real process environment variable via `fromEnvironment`
+# -- never written here, so it never lands in this file's git history. Run
+# with `LLM_API_KEY=sk-ant-... npm start`; LLM_BASE_URL/LLM_MODEL are
+# optional overrides (see src/agent-worker.ts for the defaults). See
+# docs/mcp-in-an-isolate.md.
+const isolateAgent :Workerd.Worker = (
+  modules = [ ( name = "worker.js", esModule = embed "dist/agent-worker.js" ) ],
+  compatibilityDate = "2025-01-01",
+  bindings = [
+    ( name = "MCP_SERVER", service = "isolate-mcp-server" ),
+    ( name = "LLM_API_KEY", fromEnvironment = "LLM_API_KEY" ),
+    ( name = "LLM_BASE_URL", fromEnvironment = "LLM_BASE_URL" ),
+    ( name = "LLM_MODEL", fromEnvironment = "LLM_MODEL" ),
+  ],
 );

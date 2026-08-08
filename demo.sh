@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 # Demo: V8 isolates in workerd.
 #
-# Starts one `workerd` process hosting FIVE isolates -- isolate-a/b/c run
+# Starts one `workerd` process hosting EIGHT isolates -- isolate-a/b/c run
 # src/worker.js, isolate-ts runs the compiled output of src/worker.ts,
-# isolate-bash runs just-bash (a simulated shell + virtual filesystem) -- then
-# makes requests that show:
+# isolate-bash runs just-bash (a simulated shell + virtual filesystem),
+# isolate-mcp-server/isolate-mcp-client run a real MCP server and client
+# talking to each other, isolate-agent runs an LLM-driven tool-calling loop
+# -- then makes requests that show:
 #   1. each isolate keeps its own private in-memory state
 #   2. each isolate only sees its own bindings/secrets
 #   3. an uncaught error in one isolate doesn't touch the others
 #   4. isolates handle concurrent CPU-bound work independently
 #   5. the TypeScript isolate behaves identically to the JS ones
 #   6. a whole simulated shell + filesystem can run inside a single isolate
+#   7. a full agentic-style tool-calling loop (MCP) can run between isolates,
+#      including a tool (get_weather) that makes a real outbound fetch()
+#   8. an LLM can drive that same MCP tool-calling loop end to end
 set -euo pipefail
 cd "$(dirname "$0")"
 
 WORKERD=./node_modules/.bin/workerd
-PORTS=(8787 8788 8789 8790 8791)
+PORTS=(8787 8788 8789 8790 8791 8792 8793 8794)
 
 cleanup() {
   if [[ -n "${WORKERD_PID:-}" ]]; then
@@ -32,7 +37,7 @@ for p in "${PORTS[@]}"; do
   fi
 done
 
-echo "== starting workerd (5 isolates: isolate-a/b/c (JS) + isolate-ts (TS) + isolate-bash (just-bash) on ${PORTS[*]}) =="
+echo "== starting workerd (8 isolates: isolate-a/b/c (JS) + isolate-ts (TS) + isolate-bash (just-bash) + isolate-mcp-server/client (MCP) + isolate-agent (LLM loop) on ${PORTS[*]}) =="
 "$WORKERD" serve -I node_modules config.capnp &
 WORKERD_PID=$!
 
@@ -97,6 +102,32 @@ curl -s -X POST localhost:8791/exec -H 'content-type: application/json' \
 echo "-- POST /exec: gzip round-trip (needs the executionLimits fix in bash-worker.ts) --"
 curl -s -X POST localhost:8791/exec -H 'content-type: application/json' \
   -d '{"cmd":"gzip -k project/notes.txt && gunzip -c project/notes.txt.gz"}' | jq_or_cat
+
+echo
+echo "## 7. isolate-mcp-client calling isolate-mcp-server -- MCP between isolates"
+echo "-- GET /: tools/list against isolate-mcp-server, reached via a workerd service binding --"
+curl -s localhost:8793/ | jq_or_cat
+echo "-- POST /call: tools/call add(12, 30), same service-binding path --"
+curl -s -X POST localhost:8793/call -H 'content-type: application/json' \
+  -d '{"name":"add","arguments":{"a":12,"b":30}}' | jq_or_cat
+echo "-- isolate-mcp-server is also directly reachable on its own port -- raw MCP-over-HTTP --"
+curl -s -X POST localhost:8792/mcp -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+echo "-- POST /call: get_weather makes a REAL outbound fetch() from isolate-mcp-server (no sandbox, no flag to flip) --"
+curl -s -X POST localhost:8793/call -H 'content-type: application/json' \
+  -d '{"name":"get_weather","arguments":{"location":"Paris"}}' | jq_or_cat
+
+echo
+echo "## 8. isolate-agent: an LLM drives the MCP tool-calling loop end to end"
+if [[ -n "${LLM_API_KEY:-}" ]]; then
+  echo "-- POST /run: \"What's the weather in France? Use the tool.\" --"
+  curl -s -X POST localhost:8794/run -H 'content-type: application/json' \
+    -d '{"prompt":"What is the weather in France right now? Use the get_weather tool."}' | jq_or_cat
+else
+  echo "LLM_API_KEY not set -- skipping. To run this section:"
+  echo "  LLM_API_KEY=sk-ant-... bash demo.sh"
+  curl -s localhost:8794/ | jq_or_cat
+fi
 
 echo
 echo "== done =="
