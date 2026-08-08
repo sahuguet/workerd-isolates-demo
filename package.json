@@ -1,0 +1,24 @@
+{
+  "name": "workerd-isolates-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Demo of V8 isolates as the unit of sandboxing in workerd",
+  "type": "module",
+  "scripts": {
+    "build:worker": "tsc -p tsconfig.json",
+    "typecheck:bash": "tsc -p tsconfig.bash.json",
+    "build:bash": "esbuild src/bash-worker.ts --bundle --format=esm --platform=browser --external:node:zlib --outfile=dist/bash-worker.js",
+    "build": "npm run build:worker && npm run typecheck:bash && npm run build:bash",
+    "start": "npm run build && workerd serve -I node_modules config.capnp",
+    "demo": "npm run build && bash demo.sh"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260808.1",
+    "esbuild": "^0.28.1",
+    "typescript": "^7.0.2",
+    "workerd": "^1.20260808.1"
+  },
+  "dependencies": {
+    "just-bash": "^3.2.0"
+  }
+}
