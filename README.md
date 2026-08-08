@@ -106,6 +106,9 @@ persists across requests for as long as the isolate stays warm — same
 project. There's no per-request locking, so two concurrent `/exec` calls that
 both mutate shared state (e.g. both `cd`) can race.
 
+For how much data you can push through it, and where the real ceilings are,
+see [`docs/large-files-in-bash.md`](docs/large-files-in-bash.md).
+
 ### isolate-bash: known limitations
 
 All of these were empirically verified against the running isolate, not
