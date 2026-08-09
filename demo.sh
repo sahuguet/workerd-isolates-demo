@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Demo: V8 isolates in workerd.
 #
-# Starts one `workerd` process hosting EIGHT isolates -- isolate-a/b/c run
+# Starts one `workerd` process hosting NINE isolates -- isolate-a/b/c run
 # src/worker.js, isolate-ts runs the compiled output of src/worker.ts,
 # isolate-bash runs just-bash (a simulated shell + virtual filesystem),
 # isolate-mcp-server/isolate-mcp-client run a real MCP server and client
-# talking to each other, isolate-agent runs an LLM-driven tool-calling loop
-# -- then makes requests that show:
+# talking to each other, isolate-agent runs an LLM-driven tool-calling loop,
+# isolate-loader dynamically loads brand-new Worker code at request time --
+# then makes requests that show:
 #   1. each isolate keeps its own private in-memory state
 #   2. each isolate only sees its own bindings/secrets
 #   3. an uncaught error in one isolate doesn't touch the others
@@ -16,11 +17,13 @@
 #   7. a full agentic-style tool-calling loop (MCP) can run between isolates,
 #      including a tool (get_weather) that makes a real outbound fetch()
 #   8. an LLM can drive that same MCP tool-calling loop end to end
+#   9. a running isolate can load and cache brand-new isolates on demand --
+#      the one exception to "no hot-adding isolates" (needs --experimental)
 set -euo pipefail
 cd "$(dirname "$0")"
 
 WORKERD=./node_modules/.bin/workerd
-PORTS=(8787 8788 8789 8790 8791 8792 8793 8794)
+PORTS=(8787 8788 8789 8790 8791 8792 8793 8794 8795)
 
 cleanup() {
   if [[ -n "${WORKERD_PID:-}" ]]; then
@@ -37,8 +40,8 @@ for p in "${PORTS[@]}"; do
   fi
 done
 
-echo "== starting workerd (8 isolates: isolate-a/b/c (JS) + isolate-ts (TS) + isolate-bash (just-bash) + isolate-mcp-server/client (MCP) + isolate-agent (LLM loop) on ${PORTS[*]}) =="
-"$WORKERD" serve -I node_modules config.capnp &
+echo "== starting workerd (9 isolates: isolate-a/b/c (JS) + isolate-ts (TS) + isolate-bash (just-bash) + isolate-mcp-server/client (MCP) + isolate-agent (LLM loop) + isolate-loader (dynamic loading) on ${PORTS[*]}) =="
+"$WORKERD" serve --experimental -I node_modules config.capnp &
 WORKERD_PID=$!
 
 for p in "${PORTS[@]}"; do
@@ -128,6 +131,15 @@ else
   echo "  LLM_API_KEY=sk-ant-... bash demo.sh"
   curl -s localhost:8794/ | jq_or_cat
 fi
+
+echo
+echo "## 9. isolate-loader: hot-loading brand-new isolates at request time"
+echo "-- load 'dynamic-a' twice: SAME isolate reused, callCount increments (it's cached) --"
+curl -s "localhost:8795/load?name=dynamic-a&greeting=hi" | jq_or_cat
+curl -s "localhost:8795/load?name=dynamic-a&greeting=hi" | jq_or_cat
+echo "-- load 'dynamic-b': a DIFFERENT isolate, independent state, callCount starts at 1 --"
+curl -s "localhost:8795/load?name=dynamic-b&greeting=yo" | jq_or_cat
+echo "-- neither of these isolates has ANY entry in config.capnp --"
 
 echo
 echo "== done =="

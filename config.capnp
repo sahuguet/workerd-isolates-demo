@@ -17,6 +17,7 @@ const config :Workerd.Config = (
     (name = "isolate-mcp-server", worker = .isolateMcpServer),
     (name = "isolate-mcp-client", worker = .isolateMcpClient),
     (name = "isolate-agent", worker = .isolateAgent),
+    (name = "isolate-loader", worker = .isolateLoader),
   ],
 
   sockets = [
@@ -28,6 +29,7 @@ const config :Workerd.Config = (
     ( name = "httpMcpServer", address = "*:8792", http = (), service = "isolate-mcp-server" ),
     ( name = "httpMcpClient", address = "*:8793", http = (), service = "isolate-mcp-client" ),
     ( name = "httpAgent", address = "*:8794", http = (), service = "isolate-agent" ),
+    ( name = "httpLoader", address = "*:8795", http = (), service = "isolate-loader" ),
   ]
 );
 
@@ -121,5 +123,22 @@ const isolateAgent :Workerd.Worker = (
     ( name = "LLM_API_KEY", fromEnvironment = "LLM_API_KEY" ),
     ( name = "LLM_BASE_URL", fromEnvironment = "LLM_BASE_URL" ),
     ( name = "LLM_MODEL", fromEnvironment = "LLM_MODEL" ),
+  ],
+);
+
+# isolate-loader: dynamic Worker loading. Unlike every isolate above, this
+# one can compile and run brand-new JS code at REQUEST time -- see
+# src/loader-worker.ts and the README's "No hot-adding isolates" callout.
+# The `workerLoader` binding is what makes this possible: it's not just a
+# function call, it's also an in-memory cache of already-loaded workers
+# (keyed by the `id` below plus whatever name the code requests), so
+# repeated loads of the same name reuse the same running isolate instead of
+# recompiling. This is an experimental workerd feature -- it only works
+# when `workerd serve` is run with `--experimental` (see package.json).
+const isolateLoader :Workerd.Worker = (
+  modules = [ ( name = "worker.js", esModule = embed "dist/loader-worker.js" ) ],
+  compatibilityDate = "2025-01-01",
+  bindings = [
+    ( name = "LOADER", workerLoader = ( id = "isolate-loader-cache" ) ),
   ],
 );

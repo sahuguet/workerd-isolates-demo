@@ -1,2 +1,5 @@
 node_modules/
 dist/
+python-jsrun/.venv/
+python-jsrun/.python-version
+__pycache__/

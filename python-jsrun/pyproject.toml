@@ -1,0 +1,8 @@
+[project]
+name = "python-jsrun"
+version = "0.1.0"
+description = "jsrun isolate demo -- companion/comparison to the workerd demo one directory up"
+requires-python = ">=3.10"
+dependencies = [
+    "jsrun>=0.1.0",
+]
