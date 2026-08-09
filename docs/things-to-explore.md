@@ -10,6 +10,17 @@ Each item notes its confidence level: **schema/types only** (found in
 `node_modules/workerd/workerd.capnp` or `@cloudflare/workers-types`, never
 run) vs. **partially verified** (touched briefly, not exercised properly).
 
+## Reverse proxy + JWT auth + credential injection in front of isolate-agent
+
+**Designed, not built.** A full design — JWT validation via the
+`memoryCache` binding below, a credential-injection fork (does the agent
+ever hold the real secret, or only the proxy?), per-tenant vs. shared
+credentials, and a `config.capnp` sketch — is written up in
+[`docs/reverse-proxy-agent-design.md`](reverse-proxy-agent-design.md). The
+open questions at the end of that doc (which fork, real IdP specifics,
+whether `isolate-mcp-server`'s debug-only public port should close too) are
+what's blocking an `isolate-proxy` from actually landing in `config.capnp`.
+
 ## Durable Objects, broadly
 
 **Schema/types only.** This project has talked *about* Durable Objects at
