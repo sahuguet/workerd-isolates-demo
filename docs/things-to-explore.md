@@ -20,6 +20,28 @@ credentials, and a `config.capnp` sketch — is written up in
 open questions at the end of that doc (which fork, real IdP specifics,
 whether `isolate-mcp-server`'s debug-only public port should close too) are
 what's blocking an `isolate-proxy` from actually landing in `config.capnp`.
+Generalized into a broader ingress/egress writeup below.
+
+## Ingress and egress proxying, generalized
+
+**Designed, not built; egress half never tested even conceptually against
+a real proxy.** [`docs/ingress-egress-proxying.md`](ingress-egress-proxying.md)
+generalizes the agent-fronting design above into two symmetric patterns:
+**ingress** (one public-facing proxy isolate, N backend isolates with no
+public socket, reachable only via its service bindings — a small API
+gateway) and **egress** (an isolate's `globalOutbound` pointed at either a
+real forward-proxy `ExternalServer` with `HttpOptions.style = proxy`, or at
+another Worker that intercepts/logs/injects-credentials-into/blocks the
+isolate's own outbound `fetch()` calls before forwarding them for real).
+Confirms `ServiceDesignator` can name a plain Worker (not just an
+`ExternalServer`) anywhere a service is expected — the same primitive
+`isolate-mcp-client`'s `MCP_SERVER` binding already uses, just applied to
+`globalOutbound` instead. Also flags a real gap: `globalOutbound` doesn't
+cover named `service` bindings, which bypass it entirely, so a complete
+egress scheme needs each binding routed through the proxy too. Next step
+if picked up: actually stand up a forward proxy (or an egress-proxy
+isolate) and prove interception happens, the way the rest of this project
+verifies things empirically rather than trusting the schema's comments.
 
 ## Durable Objects, broadly
 
