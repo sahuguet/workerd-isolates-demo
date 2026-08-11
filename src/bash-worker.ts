@@ -7,10 +7,17 @@
 // see the real filesystem or spawn real processes, even in principle).
 //
 // python3 and js-exec are opt-in in just-bash and left OFF here -- they pull
-// in CPython/QuickJS-over-Wasm and expand the security surface. Network
-// access (curl/wget) is also opt-in and left OFF. Default Bash() gives you
-// core POSIX-ish commands (ls, cat, echo, mkdir, grep, sed, tar, ...) with
-// none of that extra surface.
+// in CPython/QuickJS-over-Wasm and expand the security surface.
+//
+// Network access (curl/wget) IS on, as of docs/agent-credential-proxy-design.md:
+// this isolate's globalOutbound (config.capnp) points at isolate-egress-proxy's
+// default entrypoint, which applies its own hostname allow-list and never
+// injects any credential. `denyPrivateRanges: false` below is required --
+// just-bash's browser build can't do the real DNS-pinning check it wants for
+// SSRF protection when that flag is left at its default, and fails closed
+// (see the README's isolate-bash notes). allowedUrlPrefixes here is a SECOND,
+// independent allow-list on top of the proxy's -- deliberate duplication, not
+// redundancy: neither gate depends on the other being configured correctly.
 import { Bash } from "just-bash/browser";
 
 // The Bash instance -- and the virtual filesystem hanging off it -- lives at
@@ -33,6 +40,11 @@ function getBash(): Bash {
       // makes every gzip/gunzip call fail validation, even on tiny input.
       // Capping well under that ceiling here fixes it.
       executionLimits: { maxOutputSize: 32 * 1024 * 1024 },
+      network: {
+        allowedUrlPrefixes: ["https://example.com"],
+        allowedMethods: ["GET", "HEAD"],
+        denyPrivateRanges: false,
+      },
     });
   }
   return bash;

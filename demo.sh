@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Demo: V8 isolates in workerd.
 #
-# Starts one `workerd` process hosting NINE isolates -- isolate-a/b/c run
+# Starts one `workerd` process hosting TEN isolates -- isolate-a/b/c run
 # src/worker.js, isolate-ts runs the compiled output of src/worker.ts,
 # isolate-bash runs just-bash (a simulated shell + virtual filesystem),
 # isolate-mcp-server/isolate-mcp-client run a real MCP server and client
 # talking to each other, isolate-agent runs an LLM-driven tool-calling loop,
-# isolate-loader dynamically loads brand-new Worker code at request time --
-# then makes requests that show:
+# isolate-loader dynamically loads brand-new Worker code at request time,
+# isolate-egress-proxy fronts all outbound calls from isolate-agent AND
+# isolate-bash (no public socket of its own -- see section 10) -- then makes
+# requests that show:
 #   1. each isolate keeps its own private in-memory state
 #   2. each isolate only sees its own bindings/secrets
 #   3. an uncaught error in one isolate doesn't touch the others
@@ -16,9 +18,14 @@
 #   6. a whole simulated shell + filesystem can run inside a single isolate
 #   7. a full agentic-style tool-calling loop (MCP) can run between isolates,
 #      including a tool (get_weather) that makes a real outbound fetch()
-#   8. an LLM can drive that same MCP tool-calling loop end to end
+#   8. an LLM can drive that same MCP tool-calling loop end to end -- now
+#      with isolate-agent holding NO credentials of its own (see 10)
 #   9. a running isolate can load and cache brand-new isolates on demand --
 #      the one exception to "no hot-adding isolates" (needs --experimental)
+#  10. one shared egress proxy, reached two different ways under two
+#      different trust levels, is the ONLY thing that can inject a
+#      credential -- and isolate-bash's curl is structurally unable to
+#      reach the entrypoint that does that, even targeting the same host
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -40,7 +47,7 @@ for p in "${PORTS[@]}"; do
   fi
 done
 
-echo "== starting workerd (9 isolates: isolate-a/b/c (JS) + isolate-ts (TS) + isolate-bash (just-bash) + isolate-mcp-server/client (MCP) + isolate-agent (LLM loop) + isolate-loader (dynamic loading) on ${PORTS[*]}) =="
+echo "== starting workerd (10 isolates: isolate-a/b/c (JS) + isolate-ts (TS) + isolate-bash (just-bash) + isolate-mcp-server/client (MCP) + isolate-agent (LLM loop) + isolate-loader (dynamic loading) + isolate-egress-proxy (shared credential-injecting proxy, no public port) on ${PORTS[*]}) =="
 "$WORKERD" serve --experimental -I node_modules config.capnp &
 WORKERD_PID=$!
 
@@ -140,6 +147,20 @@ curl -s "localhost:8795/load?name=dynamic-a&greeting=hi" | jq_or_cat
 echo "-- load 'dynamic-b': a DIFFERENT isolate, independent state, callCount starts at 1 --"
 curl -s "localhost:8795/load?name=dynamic-b&greeting=yo" | jq_or_cat
 echo "-- neither of these isolates has ANY entry in config.capnp --"
+
+echo
+echo "## 10. isolate-egress-proxy: one isolate, two entrypoints, two trust levels"
+echo "-- isolate-agent's LLM/MCP calls in section 8 above already went through this proxy's"
+echo "   'trusted' entrypoint (env.EGRESS) -- isolate-agent itself holds no credentials at all now."
+echo "-- isolate-bash's curl, via globalOutbound, hits the DEFAULT entrypoint instead --"
+echo "-- allow-listed host (example.com): succeeds --"
+curl -s -X POST localhost:8791/exec -H 'content-type: application/json' \
+  -d '{"cmd":"curl -s -o /dev/null -w \"HTTP %{http_code}\\n\" https://example.com"}' | jq_or_cat
+echo "-- THE credentialed host (api.anthropic.com), from inside isolate-bash: denied --"
+echo "   (isolate-bash physically cannot reach the 'trusted' entrypoint's code --"
+echo "    this isn't a routing rule that could be gotten wrong, there's no path there at all)"
+curl -s -X POST localhost:8791/exec -H 'content-type: application/json' \
+  -d '{"cmd":"curl -s -o /dev/null -w \"exit via curl: HTTP %{http_code} (or a connection failure)\\n\" https://api.anthropic.com/v1/chat/completions"}' | jq_or_cat
 
 echo
 echo "== done =="

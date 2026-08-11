@@ -18,6 +18,14 @@ const config :Workerd.Config = (
     (name = "isolate-mcp-client", worker = .isolateMcpClient),
     (name = "isolate-agent", worker = .isolateAgent),
     (name = "isolate-loader", worker = .isolateLoader),
+    (name = "isolate-egress-proxy", worker = .isolateEgressProxy),
+    # A hard blackhole: no allow entries means no fetch() through this
+    # service can ever reach anywhere. Used as isolate-agent's globalOutbound
+    # so a bare fetch() call in that isolate's own code -- a bug, or a
+    # prompt-injected instruction trying to route around the two intended
+    # exits -- fails outright instead of quietly reaching the real internet.
+    # See docs/agent-credential-proxy-design.md and docs/ingress-egress-proxying.md.
+    (name = "deny-all", network = (allow = [])),
   ],
 
   sockets = [
@@ -82,10 +90,18 @@ const isolateTs :Workerd.Worker = (
 # just-bash imports `node:zlib` for gzip/tar support; `nodejs_compat` below
 # supplies workerd's built-in polyfill for it (verified: gzipSync/gunzipSync
 # round-trip correctly under this flag).
+#
+# globalOutbound points at isolate-egress-proxy's DEFAULT entrypoint (no
+# `entrypoint` field below -- that's what selects it). just-bash's own curl
+# calls this isolate's global fetch() once network is enabled (see
+# bash-worker.ts), and globalOutbound is what controls where that goes. See
+# docs/agent-credential-proxy-design.md for why this is a different
+# entrypoint than isolate-agent's, not just a different binding.
 const isolateBash :Workerd.Worker = (
   modules = [ ( name = "worker.js", esModule = embed "dist/bash-worker.js" ) ],
   compatibilityDate = "2025-01-01",
   compatibilityFlags = ["nodejs_compat"],
+  globalOutbound = "isolate-egress-proxy",
 );
 
 # Two more isolates: a real MCP server and a real MCP client, using the
@@ -108,21 +124,46 @@ const isolateMcpClient :Workerd.Worker = (
 );
 
 # An agentic tool-calling loop: an LLM (Anthropic, via its OpenAI-compatible
-# chat/completions endpoint, plain fetch()) driving the isolate-mcp-server
-# tools over the same service-binding pattern as isolate-mcp-client. The API
-# key is read from a real process environment variable via `fromEnvironment`
-# -- never written here, so it never lands in this file's git history. Run
-# with `LLM_API_KEY=sk-ant-... npm start`; LLM_BASE_URL/LLM_MODEL are
-# optional overrides (see src/agent-worker.ts for the defaults). See
-# docs/mcp-in-an-isolate.md.
+# chat/completions endpoint) driving the isolate-mcp-server tools. Unlike
+# earlier versions of this isolate, it holds NO credentials whatsoever --
+# every outbound call (LLM and MCP alike) goes through the single EGRESS
+# binding to isolate-egress-proxy's "trusted" entrypoint, which holds the
+# real LLM_API_KEY and injects it. globalOutbound is a hard blackhole
+# (deny-all) so a bare fetch() anywhere in this isolate's code has nowhere to
+# go. See docs/agent-credential-proxy-design.md for the full design and
+# docs/mcp-in-an-isolate.md for the MCP-over-service-binding background.
 const isolateAgent :Workerd.Worker = (
   modules = [ ( name = "worker.js", esModule = embed "dist/agent-worker.js" ) ],
   compatibilityDate = "2025-01-01",
+  globalOutbound = "deny-all",
   bindings = [
-    ( name = "MCP_SERVER", service = "isolate-mcp-server" ),
-    ( name = "LLM_API_KEY", fromEnvironment = "LLM_API_KEY" ),
-    ( name = "LLM_BASE_URL", fromEnvironment = "LLM_BASE_URL" ),
+    ( name = "EGRESS", service = ( name = "isolate-egress-proxy", entrypoint = "trusted" ) ),
     ( name = "LLM_MODEL", fromEnvironment = "LLM_MODEL" ),
+  ],
+);
+
+# The shared egress proxy: one isolate, reached two different ways by two
+# different callers under two different trust levels. isolate-agent's EGRESS
+# binding above targets the "trusted" entrypoint (a strict 2-host allow-list
+# that injects LLM_API_KEY/MCP_BACKEND_TOKEN on match); isolate-bash's
+# globalOutbound targets the DEFAULT entrypoint (an open-ended hostname
+# allow-list that never injects anything). Both entrypoints are exported from
+# the same src/egress-proxy-worker.ts -- `export default` is the default
+# entrypoint, `export const trusted` is the named one, per workerd's
+# modules-syntax multi-entrypoint support. This isolate's own globalOutbound
+# is left at the workerd default ("internet") -- unlike isolate-agent and
+# isolate-bash, THIS isolate is the one actually supposed to reach the real
+# internet, on behalf of the other two. See
+# docs/agent-credential-proxy-design.md for the full design, including why
+# the entrypoint split (not just careful routing logic) is the actual
+# security boundary here.
+const isolateEgressProxy :Workerd.Worker = (
+  modules = [ ( name = "worker.js", esModule = embed "dist/egress-proxy-worker.js" ) ],
+  compatibilityDate = "2025-01-01",
+  bindings = [
+    ( name = "LLM_API_KEY", fromEnvironment = "LLM_API_KEY" ),
+    ( name = "MCP_BACKEND_TOKEN", fromEnvironment = "MCP_BACKEND_TOKEN" ),
+    ( name = "MCP_SERVER", service = "isolate-mcp-server" ),
   ],
 );
 

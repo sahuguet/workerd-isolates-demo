@@ -12,5 +12,5 @@
     "outDir": "dist",
     "rootDir": "src"
   },
-  "include": ["src/worker.ts", "src/loader-worker.ts"]
+  "include": ["src/worker.ts", "src/loader-worker.ts", "src/egress-proxy-worker.ts"]
 }
