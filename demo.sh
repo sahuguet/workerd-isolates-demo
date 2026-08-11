@@ -26,6 +26,9 @@
 #      different trust levels, is the ONLY thing that can inject a
 #      credential -- and isolate-bash's curl is structurally unable to
 #      reach the entrypoint that does that, even targeting the same host
+#  11. that proxy holds only a long-lived refresh token, never the short-lived
+#      access token it exchanges it for -- cached in memory, deduped across
+#      concurrent requests, and re-exchanged automatically once it expires
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -161,6 +164,27 @@ echo "   (isolate-bash physically cannot reach the 'trusted' entrypoint's code -
 echo "    this isn't a routing rule that could be gotten wrong, there's no path there at all)"
 curl -s -X POST localhost:8791/exec -H 'content-type: application/json' \
   -d '{"cmd":"curl -s -o /dev/null -w \"exit via curl: HTTP %{http_code} (or a connection failure)\\n\" https://api.anthropic.com/v1/chat/completions"}' | jq_or_cat
+
+echo
+echo "## 11. Refresh-token -> access-token exchange, cached and deduped in isolate-egress-proxy"
+echo "-- isolate-mcp-server mints short-lived (5s TTL, demo-only) access tokens against a long-lived"
+echo "   refresh token, via POST /token -- isolate-egress-proxy exchanges + caches them, never"
+echo "   isolate-agent. See docs/agent-credential-proxy-design.md's 'refresh-token exchange' section."
+curl -s localhost:8792/token/stats | jq_or_cat
+echo "-- fire 2 /run calls CONCURRENTLY while the cache is cold -- tests in-flight-refresh dedup --"
+curl -s -X POST localhost:8794/run -H 'content-type: application/json' -d '{"prompt":"hi"}' -o /dev/null & rp1=$!
+curl -s -X POST localhost:8794/run -H 'content-type: application/json' -d '{"prompt":"hi"}' -o /dev/null & rp2=$!
+wait $rp1 $rp2
+echo "-- exactly one new token should have been minted for both, not two --"
+curl -s localhost:8792/token/stats | jq_or_cat
+echo "-- 2 more rapid sequential calls -- should reuse the cached token, mint count unchanged --"
+curl -s -X POST localhost:8794/run -H 'content-type: application/json' -d '{"prompt":"hi"}' -o /dev/null
+curl -s -X POST localhost:8794/run -H 'content-type: application/json' -d '{"prompt":"hi"}' -o /dev/null
+curl -s localhost:8792/token/stats | jq_or_cat
+echo "-- sleeping 6s past the 5s TTL, then calling again -- the stale token forces a fresh mint --"
+sleep 6
+curl -s -X POST localhost:8794/run -H 'content-type: application/json' -d '{"prompt":"hi"}' -o /dev/null
+curl -s localhost:8792/token/stats | jq_or_cat
 
 echo
 echo "== done =="

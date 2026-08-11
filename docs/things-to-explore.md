@@ -104,17 +104,28 @@ parent object instead of the whole process.
 
 ## `memoryCache` binding
 
-**Schema/types only.** Sits right next to `workerLoader` in the schema: an
-in-memory cache keyed by `id`, shareable across multiple isolates *within
-the same `workerd` process* — deliberately not the same thing as one
-isolate's own module-level state (which this whole project treats as
-private-until-restart), and not the same thing as a service binding either.
-Closest existing analogue in this project: none — every cross-isolate
-communication built so far (`isolate-mcp-client` → `isolate-mcp-server`,
-`isolate-agent` → both) goes through a `service` binding and a real
-call/response, not shared memory. Worth a small demo specifically to see
-what "shared, but only within one process" isolation looks like in
-practice, and how it differs from both extremes already built here.
+**Now verified live, and the result overturned the original guess below.**
+It's experimental (needs `--experimental`, same as `workerLoader`) and
+requires an explicit `limits` struct or the binding refuses to start. Its
+JS-side API — undocumented in `@cloudflare/workers-types`, had to be probed
+via a scratch worker — is a single `read(key, loader)` method where `loader`
+resolves to `{ value, expiration }`. What it actually does: **concurrent**
+calls to `read()` for the same key correctly dedupe into one loader
+invocation (verified: 3 parallel calls → 1 loader call). **Sequential**,
+individually-awaited calls for the same key re-invoke the loader every time,
+regardless of `expiration`. So it's a single-flight/stampede-protection
+primitive for concurrent cache misses, not the TTL-persistent,
+shared-across-isolates value cache the name and schema comment suggest.
+Full writeup, including the probing steps, is in
+[`docs/agent-credential-proxy-design.md`](agent-credential-proxy-design.md)'s
+"What was verified" section — it came up there because it was the first
+real candidate use case (caching a refresh-token exchange result) and turned
+out not to fit; a plain module-level variable was used instead, with
+`memoryCache`'s dedup behavior noted as solving a *different* problem
+(concurrent thundering-herd protection) than the one that use case needed
+(TTL persistence). Original guess (kept for the record, now known wrong):
+"an in-memory cache keyed by `id`, shareable across multiple isolates,"
+assumed from the schema comment alone before it was ever run.
 
 ## `unsafeEval` binding
 

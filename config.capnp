@@ -110,9 +110,17 @@ const isolateBash :Workerd.Worker = (
 # *service binding* (the `service` binding below) rather than a real network
 # socket -- no loopback fetch, no SSRF allowlisting needed for the
 # isolate-to-isolate call itself. See docs/mcp-in-an-isolate.md.
+#
+# MCP_REFRESH_TOKEN here must match isolate-egress-proxy's binding of the
+# same name below -- this isolate is the (mock) token issuer, the proxy is
+# the client exchanging it for short-lived access tokens. See
+# docs/agent-credential-proxy-design.md's "refresh-token exchange" section.
 const isolateMcpServer :Workerd.Worker = (
   modules = [ ( name = "worker.js", esModule = embed "dist/mcp-server-worker.js" ) ],
   compatibilityDate = "2025-01-01",
+  bindings = [
+    ( name = "MCP_REFRESH_TOKEN", fromEnvironment = "MCP_REFRESH_TOKEN" ),
+  ],
 );
 
 const isolateMcpClient :Workerd.Worker = (
@@ -145,24 +153,28 @@ const isolateAgent :Workerd.Worker = (
 # The shared egress proxy: one isolate, reached two different ways by two
 # different callers under two different trust levels. isolate-agent's EGRESS
 # binding above targets the "trusted" entrypoint (a strict 2-host allow-list
-# that injects LLM_API_KEY/MCP_BACKEND_TOKEN on match); isolate-bash's
-# globalOutbound targets the DEFAULT entrypoint (an open-ended hostname
-# allow-list that never injects anything). Both entrypoints are exported from
-# the same src/egress-proxy-worker.ts -- `export default` is the default
-# entrypoint, `export const trusted` is the named one, per workerd's
-# modules-syntax multi-entrypoint support. This isolate's own globalOutbound
-# is left at the workerd default ("internet") -- unlike isolate-agent and
-# isolate-bash, THIS isolate is the one actually supposed to reach the real
-# internet, on behalf of the other two. See
-# docs/agent-credential-proxy-design.md for the full design, including why
-# the entrypoint split (not just careful routing logic) is the actual
-# security boundary here.
+# that injects a credential on match); isolate-bash's globalOutbound targets
+# the DEFAULT entrypoint (an open-ended hostname allow-list that never
+# injects anything). Both entrypoints are exported from the same
+# src/egress-proxy-worker.ts -- `export default` is the default entrypoint,
+# `export const trusted` is the named one, per workerd's modules-syntax
+# multi-entrypoint support. This isolate's own globalOutbound is left at the
+# workerd default ("internet") -- unlike isolate-agent and isolate-bash, THIS
+# isolate is the one actually supposed to reach the real internet, on behalf
+# of the other two. See docs/agent-credential-proxy-design.md for the full
+# design, including why the entrypoint split (not just careful routing
+# logic) is the actual security boundary here.
+#
+# MCP_REFRESH_TOKEN (not a static MCP access token) is exchanged, on demand
+# and cached in memory, for a short-lived access token via
+# isolate-mcp-server's POST /token -- see getMcpAccessToken() in
+# src/egress-proxy-worker.ts.
 const isolateEgressProxy :Workerd.Worker = (
   modules = [ ( name = "worker.js", esModule = embed "dist/egress-proxy-worker.js" ) ],
   compatibilityDate = "2025-01-01",
   bindings = [
     ( name = "LLM_API_KEY", fromEnvironment = "LLM_API_KEY" ),
-    ( name = "MCP_BACKEND_TOKEN", fromEnvironment = "MCP_BACKEND_TOKEN" ),
+    ( name = "MCP_REFRESH_TOKEN", fromEnvironment = "MCP_REFRESH_TOKEN" ),
     ( name = "MCP_SERVER", service = "isolate-mcp-server" ),
   ],
 );

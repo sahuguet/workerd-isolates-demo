@@ -172,6 +172,9 @@ curl -X POST localhost:8792/mcp -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
   # isolate-mcp-server is also directly reachable -- raw MCP-over-HTTP, no client library needed
 
+curl localhost:8792/token/stats   # mock OAuth token issuer stats -- watch isolate-egress-proxy's
+                                    # refresh-token cache/dedup behavior from the outside
+
 curl -X POST localhost:8793/call -H 'content-type: application/json' \
   -d '{"name":"get_weather","arguments":{"location":"France"}}'   # real live weather, no API key needed
 
@@ -298,6 +301,13 @@ stateless-transport bug, and one hypothesis that turned out to be wrong when
 actually tested), is in
 [`docs/mcp-in-an-isolate.md`](docs/mcp-in-an-isolate.md).
 
+`isolate-mcp-server` also doubles as a minimal mock OAuth2-style token
+issuer: `POST /token` (a `refresh_token` grant) mints a short-lived access
+token against a shared `MCP_REFRESH_TOKEN`, and `GET /token/stats` reports
+how many have been minted and are currently live. This is the backend half
+of `isolate-egress-proxy`'s refresh-token exchange — see that section below
+and [`docs/agent-credential-proxy-design.md`](docs/agent-credential-proxy-design.md).
+
 ### isolate-agent notes
 
 Closes the loop: an LLM (Anthropic, via its
@@ -365,12 +375,14 @@ actually reached.
   `Authorization` header — not "doesn't today," structurally can't, since
   the credentials aren't referenced anywhere in this function at all.
 - **`"trusted"` entrypoint** — exactly two allowed destinations, matched by
-  hostname: `api.anthropic.com` (injects `LLM_API_KEY`) and the sentinel
-  host `isolate-mcp-server` (injects an illustrative `MCP_BACKEND_TOKEN` and
-  forwards via a real service binding to `isolate-mcp-server` — see
-  "tool-level vs. transport-level credentials" in the design doc for why
-  that credential is illustrative rather than load-bearing today). Anything
-  else gets a 403.
+  hostname: `api.anthropic.com` (injects `LLM_API_KEY` directly) and the
+  sentinel host `isolate-mcp-server` (injects a short-lived access token,
+  not a static one — exchanged on demand for `MCP_REFRESH_TOKEN` via
+  `isolate-mcp-server`'s `POST /token`, cached in memory until it's near
+  expiry, deduped across concurrent requests via an in-flight promise so
+  simultaneous cache misses don't fire redundant exchanges — see
+  `getMcpAccessToken()` in `src/egress-proxy-worker.ts` and the design doc's
+  "Refresh-token exchange" section). Anything else gets a 403.
 
 **Why two entrypoints instead of one handler with careful routing:** both
 entrypoints receive a plain `Request` and, on their own, cannot tell which
@@ -392,6 +404,17 @@ something didn't error).
 **Not hardened beyond the core ask.** No audit logging, no rate limiting, no
 response scrubbing on either entrypoint yet — tracked as open items in the
 design doc, not silently assumed to be fine.
+
+**The refresh-token cache and dedup are verified with real numbers, in
+`demo.sh` section 11** — not just "it didn't error." Two concurrent `/run`
+calls against a cold cache mint exactly one token, not two; rapid sequential
+calls right after reuse it (mint count unchanged); sleeping past the
+(deliberately short, 5-second-for-this-demo) TTL and calling again mints
+exactly one more. `memoryCache` was tried for this cache first and
+deliberately not used — see the design doc's "What was verified" section for
+why: live testing showed it only deduplicates concurrent calls, not
+sequential ones, so it doesn't behave as the TTL-persistent cache its name
+suggests.
 
 ### isolate-loader notes
 
