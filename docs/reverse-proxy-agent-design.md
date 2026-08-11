@@ -6,6 +6,10 @@ discussion for a feature that isn't built yet — no `isolate-proxy` exists in
 credential-injection fork below) don't have to be re-derived later, and so
 implementation can start directly from this instead of a blank page.
 
+> Fork B below (the agent never holds the real credential) is now fully
+> specified as a firm requirement, covering both the LLM call and MCP calls,
+> in [`docs/agent-credential-proxy-design.md`](agent-credential-proxy-design.md).
+
 ## The requirement
 
 Three things, as one pipeline, not three independent pieces:

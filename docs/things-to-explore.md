@@ -20,7 +20,10 @@ credentials, and a `config.capnp` sketch — is written up in
 open questions at the end of that doc (which fork, real IdP specifics,
 whether `isolate-mcp-server`'s debug-only public port should close too) are
 what's blocking an `isolate-proxy` from actually landing in `config.capnp`.
-Generalized into a broader ingress/egress writeup below.
+Generalized into a broader ingress/egress writeup below. Fork B specifically
+(agent never holds the credential) is now fully specified, for both LLM and
+MCP calls, in
+[`docs/agent-credential-proxy-design.md`](agent-credential-proxy-design.md).
 
 ## Ingress and egress proxying, generalized
 
