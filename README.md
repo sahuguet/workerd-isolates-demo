@@ -350,6 +350,47 @@ regression: a missing/invalid key now surfaces the same way any other
 upstream failure would, as a real 401 from Anthropic forwarded back through
 the proxy (verified live — see `isolate-egress-proxy notes`).
 
+## Ship as a single binary
+
+`workerd` has a built-in `compile` subcommand that bundles the whole
+process — all ten isolates, `config.capnp`'s topology, every embedded
+module — into one self-contained executable:
+
+```sh
+npm run build   # compile TS/bundle esbuild outputs into dist/ first
+./node_modules/.bin/workerd compile -I node_modules config.capnp > isolates-demo-binary
+chmod +x isolates-demo-binary
+```
+
+**Verified: the result is genuinely standalone.** Copied only that one file
+(~145 MB) into a completely empty directory — no `node_modules`, no `src`,
+no `config.capnp` — and ran it there. Every isolate worked, including
+`isolate-bash`'s ~1.7 MB `just-bash` bundle, and the `isolate-egress-proxy`
+entrypoint split (`isolate-bash`'s `curl` to `api.anthropic.com` still
+correctly rejected) — the security boundaries survive being compiled, not
+just the routes.
+
+**Verified: secrets are resolved at runtime, not baked into the binary.**
+This is the property that actually matters given the credential-proxy design
+above. Compiled with no `MCP_REFRESH_TOKEN` in the environment at all, then
+ran the *same compiled binary* three separate times: a genuinely empty
+environment fell back to the code's demo default; setting
+`MCP_REFRESH_TOKEN=runtime-secret-xyz` only at run time was accepted instead,
+and the old default was rejected. `fromEnvironment` bindings read the real
+process environment (`getenv()`) fresh on every run — the binary carries
+code and topology, never the values of any `fromEnvironment` binding.
+
+**Caveats:**
+- **Not cross-platform.** It's a native binary for whatever OS/arch
+  `workerd compile` ran on (this one's macOS arm64) — shipping to a
+  different OS/arch means compiling there too.
+- **145 MB is the honest cost** of embedding a full V8 + the `workerd` C++
+  runtime, not just this project's own code.
+- **`--experimental` is still a run-time flag on the compiled binary** (its
+  own `--help` confirms this) — compiling doesn't lock in feature flags,
+  only code and config. Run the compiled binary with `--experimental` for
+  `isolate-loader` to work, same as `workerd serve`.
+
 ### isolate-egress-proxy notes
 
 One isolate (`src/egress-proxy-worker.ts`), reached two different ways by
